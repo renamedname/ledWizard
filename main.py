@@ -1,3 +1,4 @@
+import cv2
 import pyaudio
 import numpy as np
 import serial
@@ -981,7 +982,7 @@ class LEDControllerGUI:
                 if not self.running:
                     break
                 self.stream_out.write(data)
-            except Queue.Empty:
+            except Queue.empty:
                 continue
             except Exception as e:
                 if self.running:
@@ -1026,7 +1027,7 @@ class LEDControllerGUI:
             except Exception as e:
                 self.update_status(f"Write error: {e}")
             
-            time.sleep(0.02)
+            time.sleep(0.03)
         
     # Function for update_canvas
     def update_canvas(self):
@@ -1052,6 +1053,7 @@ class LEDControllerGUI:
             if group.mode == '9':
                 try:
                     img = np.array(sct.grab(monitor))
+                    #img = cv2.resize(img, (img.shape[1]//4, img.shape[0]//4))
                 except Exception as e:
                     self.update_status(f"Screen capture error: {e}")
                     time.sleep(0.1)
@@ -1082,9 +1084,10 @@ class LEDControllerGUI:
                         group_end_offset = total_leds - 1
                 
                 if group.screen_submode == '1':
-                    segment_width = monitor["width"] // total_leds
+                    # Ресайз изображения
+                    img = cv2.resize(img, (img.shape[1]//4, img.shape[0]//4))
+                    segment_width = img.shape[1] // total_leds  # Используем ширину уменьшенного изображения
                     for i in range(start_led, end_led + 1):
-                        # Map i to the actual LED index within the group for 'group' mode
                         if group.screen_allocation == 'group':
                             led_index = group.start + i
                             if led_index < group.start or led_index > group.end:
@@ -1097,12 +1100,22 @@ class LEDControllerGUI:
                             temp_data.extend([0, 0, 0])
                             continue
                             
-                        x_start = i * segment_width
-                        x_end = (i + 1) * segment_width
-                        segment = img[:, x_start:x_end, :3]
-                        avg_color = np.mean(segment, axis=(0, 1)).astype(int)
-                        enhanced = apply_brightness(enhance_color(avg_color[2], avg_color[1], avg_color[0], group.contrast), group.brightness)
-                        temp_data.extend(enhanced)
+                        x_start = (i - start_led) * segment_width
+                        x_end = (i - start_led + 1) * segment_width
+                        # Проверка на валидность сегмента
+                        if x_start < img.shape[1] and x_end <= img.shape[1] and x_start < x_end:
+                            segment = img[:, x_start:x_end, :3]
+                            if segment.size > 0:  # Проверка, что сегмент не пустой
+                                avg_color = np.mean(segment, axis=(0, 1))
+                                if np.any(np.isnan(avg_color)):  # Обработка NaN
+                                    avg_color = np.array([0, 0, 0])
+                                avg_color = avg_color.astype(int)
+                                enhanced = apply_brightness(enhance_color(avg_color[2], avg_color[1], avg_color[0], group.contrast), group.brightness)
+                            else:
+                                enhanced = [0, 0, 0]
+                        else:
+                            enhanced = [0, 0, 0]
+                        temp_data.extend(np.clip(enhanced, 0, 255))
                 
                 elif group.screen_submode == '2':
                     pixels = img[:, :, :3].reshape(-1, 3).astype(float)
@@ -1279,7 +1292,7 @@ class LEDControllerGUI:
                             for j in range(group.start, group.end + 1):
                                 led_index = j - group.start
                                 group_data.extend(apply_brightness(frequency_wave_mode(led_index, i, val, num_bands, frame_count, num_bands), group.brightness))
-                except Queue.Empty:
+                except Queue.empty:
                     continue
                 except Exception as e:
                     self.update_status(f"Audio processing error: {e}")
